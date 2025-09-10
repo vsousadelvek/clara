@@ -41,21 +41,64 @@ async def debug_zapi_webhook(request: Request):
         logger.info(f"Payload completo: {payload}")
         logger.info(f"Tipo do payload: {type(payload)}")
         logger.info(f"Chaves do payload: {list(payload.keys()) if isinstance(payload, dict) else 'N/A'}")
+
+        # Log específico para entender diferentes tipos de mensagem
+        if isinstance(payload, dict):
+            message_type = payload.get('type', 'TIPO_NAO_ENCONTRADO')
+            logger.info(f"Tipo da mensagem: {message_type}")
+
+            # Verificar todas as possíveis formas de arquivo
+            if 'fileUrl' in payload and payload['fileUrl']:
+                logger.info(f"ARQUIVO DETECTADO (fileUrl) - URL: {payload['fileUrl']}")
+                logger.info(f"Caption/Legenda: {payload.get('caption', 'SEM_LEGENDA')}")
+
+            if 'file_url' in payload and payload['file_url']:
+                logger.info(f"ARQUIVO DETECTADO (file_url) - URL: {payload['file_url']}")
+
+            if 'text' in payload:
+                logger.info(f"Campo text: {payload.get('text')}")
+
+            if 'message' in payload:
+                logger.info(f"Campo message: {payload.get('message')}")
+
+            if 'audio' in payload:
+                logger.info(f"Campo audio: {payload.get('audio')}")
+                if isinstance(payload['audio'], dict):
+                    logger.info(f"Detalhes do áudio: {payload['audio']}")
+
+            if 'image' in payload:
+                logger.info(f"Campo image: {payload.get('image')}")
+
+            if 'document' in payload:
+                logger.info(f"Campo document: {payload.get('document')}")
+
+            # Log de campos que podem conter URLs
+            for key in ['url', 'downloadUrl', 'link', 'src']:
+                if key in payload and payload[key]:
+                    logger.info(f"Campo {key}: {payload[key]}")
+
+            logger.info(f"fromMe: {payload.get('fromMe', 'NAO_INFORMADO')}")
+            logger.info(f"status: {payload.get('status', 'NAO_INFORMADO')}")
+            logger.info(f"phone: {payload.get('phone', 'NAO_INFORMADO')}")
+
         logger.info(f"=== FIM DEBUG ===")
         return {"status": "debug_ok", "received": payload}
     except Exception as e:
         logger.error(f"Erro ao processar payload debug: {e}")
         return {"status": "debug_error", "error": str(e)}
 
-@app.post("/webhook/zapi", summary="Recebe e enfileira Webhooks da Z-API")
+@app.post("/webhook/zapi", summary="Recebe e enfileira Webhooks da Z-API com debounce")
 async def handle_zapi_webhook(payload: ZApiWebhookPayload):
-    logger.info(f"Webhook recebido de {payload.phone}. Enfileirando tarefa...")
+    logger.info(f"Webhook recebido de {payload.phone}. Implementando debounce de 20 segundos...")
     logger.info(f"Payload completo recebido: {payload.dict(by_alias=True)}")
 
-    # Dispara a tarefa Celery, passando o payload como um dicionário
-    process_message_task.delay(payload.dict(by_alias=True))
+    # Importa tarefas aqui para evitar dependência circular
+    from app.bot.tasks import accumulate_and_process_message_task
 
-    return {"status": "queued", "detail": "Mensagem recebida e agendada para processamento."}
+    # Dispara a tarefa Celery com debounce, passando o payload como um dicionário
+    accumulate_and_process_message_task.delay(payload.dict(by_alias=True))
+
+    return {"status": "queued", "detail": "Mensagem recebida e agendada para processamento com debounce."}
 
 
 # === INTERFACE ADMINISTRATIVA DE LEADS ===

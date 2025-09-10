@@ -31,7 +31,7 @@ def get_existing_patient_chain():
     """
     Cria e retorna uma cadeia LangChain configurada para o fluxo de paciente existente.
     """
-    llm = ChatOpenAI(api_key=settings.OPENAI_API_KEY, model="gpt-4o", temperature=0.5)
+    llm = ChatOpenAI(api_key=settings.OPENAI_API_KEY, model="ft:gpt-4o-2024-08-06:plim:baua2:CDH7qReR", temperature=0.5)
 
     prompt = ChatPromptTemplate.from_template(prompt_template)
 

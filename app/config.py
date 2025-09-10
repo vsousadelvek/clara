@@ -32,4 +32,10 @@ class Settings:
     REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
     REDIS_URL = f"redis://{REDIS_HOST}:{REDIS_PORT}"
 
+    # Debounce
+    DEBOUNCE_SECONDS = int(os.getenv("DEBOUNCE_SECONDS", 20))
+
+    # Intervalo entre mensagens fragmentadas
+    MESSAGE_INTERVAL_SECONDS = float(os.getenv("MESSAGE_INTERVAL_SECONDS", 1.5))
+
 settings = Settings()
