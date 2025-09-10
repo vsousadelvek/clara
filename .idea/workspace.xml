@@ -4,18 +4,7 @@
     <option name="autoReloadType" value="SELECTIVE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="00695d20-3fef-4bb6-acf7-c9f5d8141b9c" name="Changes" comment="">
-      <change beforePath="$PROJECT_DIR$/.env" beforeDir="false" afterPath="$PROJECT_DIR$/.env" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/bot/existing_patient_flow.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/bot/existing_patient_flow.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/bot/logic.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/bot/logic.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/bot/new_patient_flow.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/bot/new_patient_flow.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/bot/tasks.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/bot/tasks.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/config.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/config.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/main.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/main.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/schemas.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/schemas.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/services/zapi_service.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/zapi_service.py" afterDir="false" />
-    </list>
+    <list default="true" id="00695d20-3fef-4bb6-acf7-c9f5d8141b9c" name="Changes" comment="" />
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
@@ -82,7 +71,7 @@
       <workItem from="1757426127534" duration="21275000" />
       <workItem from="1757508678609" duration="3156000" />
       <workItem from="1757513533502" duration="3294000" />
-      <workItem from="1757522233337" duration="8101000" />
+      <workItem from="1757522233337" duration="8460000" />
     </task>
     <servers />
   </component>
