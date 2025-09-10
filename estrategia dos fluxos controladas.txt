@@ -1,0 +1,64 @@
+
+🔹 Estratégia de Fluxos Separados
+
+🟢 Para Pacientes Novos (Primeira Vez na Clínica)
+	•	Fluxo mais detalhado, para mapear histórico, interesse, canal de origem.
+	•	Justificativa: eles não conhecem a clínica, precisam de mais informação, e você precisa saber de onde veio e o que busca.
+
+Perguntas:
+	1.	Você já é paciente da clínica? → “Primeira vez”
+	2.	Qual é a sua necessidade? (Dermatológica / Estética / Cirúrgica)
+	3.	Se estética: já fez algum procedimento? Qual?
+	4.	Como conheceu a clínica?
+	5.	Informações de valores, planos e horários
+	6.	Pergunta se deseja agendar
+	7.	Oferta de ajuda com dúvidas
+
+⸻
+
+🔵 Para Pacientes que Já São da Clínica
+	•	Fluxo enxuto e ágil, pois a equipe já tem histórico.
+	•	Só pergunta o essencial para agilizar atendimento.
+
+Fluxo Sugerido:
+	1.	Você já é paciente da clínica? → “Sim”
+	2.	Oi, que bom falar com você de novo! Me conta: deseja marcar uma consulta ou tem interesse em um novo procedimento estético/cirúrgico?
+	3.	Informar valores só se for novidade (ex.: avaliação estética)
+	4.	Pergunta se deseja encaminhar para setor/agendamento
+	5.	Oferece tirar dúvidas sobre tratamentos
+
+⸻
+
+🗝 Como a IA Decide
+	•	Se resposta for “Sou paciente” → usa fluxo enxuto.
+	•	Se resposta for “Primeira vez” → usa fluxo completo.
+	•	Assim, quem já está na base não sente que está sendo “entrevistado” toda vez.
+
+⸻
+
+🔹 Exemplo Prático
+
+Paciente Novo:
+
+Oi! Sou a Clara, assistente virtual da Clínica LS Dermatologia.
+Que bom ter você por aqui! Antes de te encaminhar para o setor certo, vou fazer algumas perguntinhas rápidas para te atender melhor. 💛
+Você procura atendimento dermatológico, estético, cirúrgico ou mais de um?
+
+(Fluxo segue com histórico, canal de origem, valores, etc.)
+
+⸻
+
+Paciente da Clínica:
+
+Oi! Que bom falar com você de novo! 😊
+Você quer marcar uma nova consulta, saber sobre algum tratamento específico ou tem alguma dúvida?
+Posso já te encaminhar para a equipe agendar?
+
+⸻
+
+🔹 Vantagens
+
+✔ Experiência personalizada (novo vs. já cliente)
+✔ Pacientes fiéis sentem agilidade e exclusividade
+✔ Fluxo completo apenas para leads novos → melhor qualificação
+✔ IA fica mais inteligente e premium
