@@ -49,6 +49,32 @@ def find_or_create_lead(phone: str, name: str = None) -> tuple[Lead, bool]:
     finally:
         db.close()
 
+def set_lead_name(phone: str, name: str) -> bool:
+    """
+    Atualiza o nome do lead identificado pelo telefone.
+    Retorna True em caso de sucesso.
+    """
+    if not name:
+        return False
+    db = next(get_db())
+    try:
+        lead = db.query(Lead).filter(Lead.phone == phone).first()
+        if not lead:
+            # criar lead se não existir
+            lead = Lead(phone=phone, name=name, status="NOVO")
+            db.add(lead)
+        else:
+            lead.name = name
+            lead.last_contact = datetime.now()
+        db.commit()
+        return True
+    except Exception as e:
+        logger.error(f"Erro ao atualizar nome do lead {phone}: {e}")
+        db.rollback()
+        return False
+    finally:
+        db.close()
+
 def save_conversation(phone: str, user_message: str, bot_response: str):
     """
     Salva uma conversa no banco de dados.

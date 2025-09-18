@@ -121,6 +121,10 @@ Fluxo de processamento (como funciona)
      - document: registra mensagem informativa com a legenda
   3) Verifica se contato existe no Kommo (existing vs novo) e monta memória da conversa (app.bot.memory via RedisChatMessageHistory).
   4) Executa RAG com LangChain (ChatOpenAI gpt-4o + Redis Vector Store index "clinica_ls").
+
+## 🔧 Gerenciamento do Índice Redis
+
+Se você receber o erro "No such index clinica_ls", use estes comandos:
   5) Envia resposta ao usuário via Z-API e retorna textos para salvar histórico.
 - Histórico (app.bot.logic.save_conversation_history): persiste turno no Redis via LangChain Redis chat history.
 

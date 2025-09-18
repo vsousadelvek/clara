@@ -4,7 +4,28 @@
     <option name="autoReloadType" value="SELECTIVE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="00695d20-3fef-4bb6-acf7-c9f5d8141b9c" name="Changes" comment="" />
+    <list default="true" id="00695d20-3fef-4bb6-acf7-c9f5d8141b9c" name="Changes" comment="">
+      <change afterPath="$PROJECT_DIR$/create_index_direct.py" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/manage_redis_index.sh" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/nginx.conf" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/recreate_redis_index.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.env" beforeDir="false" afterPath="$PROJECT_DIR$/.env" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/bot/logic.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/bot/logic.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/bot/tasks.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/bot/tasks.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/celery_app.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/celery_app.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/config.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/config.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/main.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/main.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/schemas.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/schemas.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/services/database_service.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/database_service.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/services/zapi_service.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/zapi_service.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/utils/time_utils.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/utils/time_utils.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docker-compose.yml" beforeDir="false" afterPath="$PROJECT_DIR$/docker-compose-nginx.yml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/rag" beforeDir="false" afterPath="$PROJECT_DIR$/docs/rag" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/rag1" beforeDir="false" afterPath="$PROJECT_DIR$/docs/rag1" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/rag2" beforeDir="false" afterPath="$PROJECT_DIR$/docs/rag2" afterDir="false" />
+    </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
@@ -28,26 +49,26 @@
     <option name="hideEmptyMiddlePackages" value="true" />
     <option name="showLibraryContents" value="true" />
   </component>
-  <component name="PropertiesComponent"><![CDATA[{
-  "keyToString": {
-    "ModuleVcsDetector.initialDetectionPerformed": "true",
-    "Python.main.executor": "Run",
-    "RunOnceActivity.ShowReadmeOnStart": "true",
-    "RunOnceActivity.TerminalTabsStorage.copyFrom.TerminalArrangementManager.252": "true",
-    "RunOnceActivity.git.unshallow": "true",
-    "git-widget-placeholder": "main",
-    "ignore.virus.scanning.warn.message": "true",
-    "junie.onboarding.icon.badge.shown": "true",
-    "node.js.detected.package.eslint": "true",
-    "node.js.detected.package.tslint": "true",
-    "node.js.selected.package.eslint": "(autodetect)",
-    "node.js.selected.package.tslint": "(autodetect)",
-    "nodejs_package_manager_path": "npm",
-    "settings.editor.selected.configurable": "com.jetbrains.python.configuration.PyActiveSdkModuleConfigurable",
-    "to.speed.mode.migration.done": "true",
-    "vue.rearranger.settings.migration": "true"
+  <component name="PropertiesComponent">{
+  &quot;keyToString&quot;: {
+    &quot;ModuleVcsDetector.initialDetectionPerformed&quot;: &quot;true&quot;,
+    &quot;Python.main.executor&quot;: &quot;Run&quot;,
+    &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.TerminalTabsStorage.copyFrom.TerminalArrangementManager.252&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.git.unshallow&quot;: &quot;true&quot;,
+    &quot;git-widget-placeholder&quot;: &quot;main&quot;,
+    &quot;ignore.virus.scanning.warn.message&quot;: &quot;true&quot;,
+    &quot;junie.onboarding.icon.badge.shown&quot;: &quot;true&quot;,
+    &quot;node.js.detected.package.eslint&quot;: &quot;true&quot;,
+    &quot;node.js.detected.package.tslint&quot;: &quot;true&quot;,
+    &quot;node.js.selected.package.eslint&quot;: &quot;(autodetect)&quot;,
+    &quot;node.js.selected.package.tslint&quot;: &quot;(autodetect)&quot;,
+    &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;,
+    &quot;settings.editor.selected.configurable&quot;: &quot;com.jetbrains.python.configuration.PyActiveSdkModuleConfigurable&quot;,
+    &quot;to.speed.mode.migration.done&quot;: &quot;true&quot;,
+    &quot;vue.rearranger.settings.migration&quot;: &quot;true&quot;
   }
-}]]></component>
+}</component>
   <component name="SharedIndexes">
     <attachedChunks>
       <set>
@@ -71,7 +92,19 @@
       <workItem from="1757426127534" duration="21275000" />
       <workItem from="1757508678609" duration="3156000" />
       <workItem from="1757513533502" duration="3294000" />
-      <workItem from="1757522233337" duration="8460000" />
+      <workItem from="1757522233337" duration="16616000" />
+      <workItem from="1757618472820" duration="2696000" />
+      <workItem from="1757685252883" duration="673000" />
+      <workItem from="1757686431188" duration="15503000" />
+      <workItem from="1757707048141" duration="2455000" />
+      <workItem from="1757768884209" duration="788000" />
+      <workItem from="1757876039978" duration="94000" />
+      <workItem from="1757947438692" duration="1421000" />
+      <workItem from="1758033589544" duration="55000" />
+      <workItem from="1758061922194" duration="857000" />
+      <workItem from="1758130041067" duration="1648000" />
+      <workItem from="1758207084825" duration="1820000" />
+      <workItem from="1758211185597" duration="1165000" />
     </task>
     <servers />
   </component>

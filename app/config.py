@@ -17,6 +17,8 @@ class Settings:
     ZAPI_INSTANCE_ID = os.getenv("ZAPI_INSTANCE_ID")
     ZAPI_CLIENT_TOKEN = os.getenv("ZAPI_CLIENT_TOKEN")
     ZAPI_CLIENT_SECRET = os.getenv("ZAPI_CLIENT_SECRET")
+    # Controla se devemos tentar o endpoint REST (/message/send-message-text) antes do token-style
+    ZAPI_USE_REST = os.getenv("ZAPI_USE_REST", "false").lower() == "true"
 
     # PostgreSQL Database
     POSTGRES_HOST = os.getenv("POSTGRES_HOST", "postgres_db")
@@ -37,5 +39,11 @@ class Settings:
 
     # Intervalo entre mensagens fragmentadas
     MESSAGE_INTERVAL_SECONDS = float(os.getenv("MESSAGE_INTERVAL_SECONDS", 1.5))
+
+    # Delay após enviar status "digitando" antes da mensagem (segundos)
+    TYPING_DELAY_SECONDS = float(os.getenv("TYPING_DELAY_SECONDS", 2.0))
+
+    # Habilitar/desabilitar o status "digitando" (True/False)
+    ENABLE_TYPING_INDICATOR = os.getenv("ENABLE_TYPING_INDICATOR", "true").lower() == "true"
 
 settings = Settings()

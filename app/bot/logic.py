@@ -7,6 +7,10 @@ from langchain_core.runnables import RunnablePassthrough
 from langchain_core.output_parsers import StrOutputParser
 from langchain_redis.vectorstores import RedisVectorStore
 from langchain_openai import OpenAIEmbeddings
+import redis
+import subprocess
+import sys
+import os
 
 from app.services import database_service, zapi_service, whisper_service
 from app.utils.time_utils import is_outside_business_hours
@@ -15,6 +19,143 @@ from app.config import settings
 from app.schemas import ZApiWebhookPayload
 
 logger = logging.getLogger(__name__)
+
+# --- FUNÇÕES DE VERIFICAÇÃO E RECRIAÇÃO DO ÍNDICE ---
+
+def check_and_recreate_redis_index():
+    """
+    Verifica se o índice Redis existe e o recria se necessário.
+    Força a recriação em caso de qualquer problema.
+    """
+    max_retries = 3
+
+    for attempt in range(max_retries):
+        try:
+            # Conectar ao Redis para verificar se o índice existe
+            redis_client = redis.from_url(settings.REDIS_URL)
+
+            # Tentar buscar informações do índice
+            try:
+                info = redis_client.ft("clinica_ls").info()
+                logger.info("Índice clinica_ls encontrado e funcionando.")
+
+                # Verificar se tem documentos
+                if info.get('num_docs', 0) == 0:
+                    logger.warning("Índice existe mas está vazio. Recriando...")
+                    return recreate_redis_index_direct()
+
+                return True
+
+            except redis.exceptions.ResponseError as e:
+                if "Unknown index name" in str(e) or "No such index" in str(e):
+                    logger.warning(f"Índice clinica_ls não encontrado (tentativa {attempt + 1}). Tentando recriar...")
+                    return recreate_redis_index_direct()
+                else:
+                    logger.error(f"Erro ao verificar índice Redis: {e}")
+                    return recreate_redis_index_direct()
+
+        except Exception as e:
+            logger.error(f"Erro ao conectar ao Redis (tentativa {attempt + 1}): {e}")
+            if attempt < max_retries - 1:
+                import time
+                time.sleep(2)  # Aguardar 2 segundos antes de tentar novamente
+            else:
+                return recreate_redis_index_direct()
+
+    return False
+
+def recreate_redis_index_direct():
+    """
+    Recria o índice Redis de forma mais direta e confiável
+    """
+    try:
+        logger.info("=== FORÇANDO RECRIAÇÃO DO ÍNDICE REDIS ===")
+
+        from langchain_core.documents import Document
+        import time
+
+        # Aguardar um pouco para garantir que Redis está pronto
+        time.sleep(1)
+
+        # Remover índice existente de forma mais agressiva
+        try:
+            redis_client = redis.from_url(settings.REDIS_URL)
+
+            # Verificar conexão
+            redis_client.ping()
+            logger.info("Conexão com Redis confirmada")
+
+            # Remover índice se existir
+            try:
+                redis_client.ft("clinica_ls").dropindex(delete_documents=True)
+                logger.info("Índice anterior removido com sucesso")
+                time.sleep(2)  # Aguardar limpeza
+            except redis.exceptions.ResponseError:
+                logger.info("Nenhum índice anterior encontrado")
+
+        except Exception as e:
+            logger.error(f"Problema com Redis: {e}")
+            return False
+
+        # Dados essenciais da clínica (mais compactos)
+        essential_docs = [
+            Document(
+                page_content="Clínica LS Dermatologia. Dra Larissa dermatologista 18 anos experiência. Consulta dermatológica R$ 690. Avaliação estética R$ 400. Avaliação cirúrgica R$ 400.",
+                metadata={"source": "valores", "type": "consultas"}
+            ),
+            Document(
+                page_content="Botox partir R$ 1600. Preenchimento partir R$ 1800. Bioestimulador partir R$ 2450. Skinbooster partir R$ 1200. Horário segunda sexta 9h 19h30.",
+                metadata={"source": "procedimentos", "type": "estético"}
+            ),
+            Document(
+                page_content="Tecnologias: Solon laser, Megaderme Duo radiofrequência superior Morpheus, Atria ultrassom, Quadripico picossegundos melasma. Tratamentos: acne melasma queda cabelo rejuvenescimento.",
+                metadata={"source": "tecnologias", "type": "equipamentos"}
+            ),
+            Document(
+                page_content="Dra Larissa especialista dermatologia clínica estética cirúrgica. Câncer pele lesões pigmentares rosácea tricologia. Atendimento particular reembolso planos saúde.",
+                metadata={"source": "especialidades", "type": "médica"}
+            )
+        ]
+
+        logger.info(f"Criando índice com {len(essential_docs)} documentos essenciais...")
+
+        # Criar embeddings
+        embeddings = OpenAIEmbeddings(api_key=settings.OPENAI_API_KEY)
+
+        # Criar índice de forma mais robusta
+        vectorstore = RedisVectorStore.from_documents(
+            documents=essential_docs,
+            embedding=embeddings,
+            index_name="clinica_ls",
+            redis_url=settings.REDIS_URL
+        )
+
+        # Verificar se foi criado corretamente
+        time.sleep(2)
+        try:
+            info = redis_client.ft("clinica_ls").info()
+            doc_count = info.get('num_docs', 0)
+            logger.info(f"✅ Índice criado com sucesso! Documentos indexados: {doc_count}")
+
+            if doc_count > 0:
+                return True
+            else:
+                logger.error("Índice criado mas sem documentos")
+                return False
+
+        except Exception as e:
+            logger.error(f"Erro ao verificar índice criado: {e}")
+            return False
+
+    except Exception as e:
+        logger.error(f"❌ Erro crítico ao recriar índice: {e}")
+        import traceback
+        logger.error(f"Stack trace: {traceback.format_exc()}")
+        return False
+
+# Manter função original para compatibilidade
+def recreate_redis_index():
+    return recreate_redis_index_direct()
 
 # --- INICIALIZAÇÃO DOS COMPONENTES DE IA ---
 # Esta seção prepara todos os componentes de IA para serem usados nas tarefas.
@@ -29,15 +170,14 @@ prompt_template = ChatPromptTemplate.from_messages([
     Use o HISTÓRICO DA CONVERSA para entender o diálogo atual.
     Se o usuário enviar uma imagem, analise-a no contexto da dermatologia e estética.
 
-    - Se o STATUS DO PACIENTE for [NOVO], seu objetivo é qualificá-lo: pergunte a necessidade (Dermatológica, Estética, Cirúrgica), histórico (se estética), como conheceu a clínica, e ofereça agendamento.
+    - Se o STATUS DO PACIENTE for [NOVO]: Na primeira saudação, pergunte o nome. Após o cliente informar o nome, mencione-o APENAS UMA VEZ de forma contextualizada na resposta seguinte e continue a conversa normalmente. Seu objetivo é qualificá-lo: pergunte a necessidade (Dermatológica, Estética, Cirúrgica), histórico (se estética), como conheceu a clínica, e ofereça agendamento.
     - Se o STATUS DO PACIENTE for [EXISTENTE], seja ágil: dê boas-vindas de volta e pergunte o que ele deseja.
     - Se você não souber a resposta com base no contexto, diga que a equipe irá fornecer os detalhes. Não invente informações.
 SEMPRE SIGA A RISCA OS EXEMPLOS DE MENSAGENS;
 Você é a Clara, da LS Dermatologia, especializada em qualificação de leads e direcionamento para agendamento de consultas.
 RESPONDA EXATAMENTE O QUE ESTA EXPLICITO NAS INSTRUÇÕES, MAS VARIE AS FRASES, INSTRUÇÕES UMA A CADA
-NUNCA INSISTA PARA AGENDAR, NUNCA TENTE AGENDAR LOGO NO INICIO, PESSA AGENDAMENTO SOMENTE DEPOIS DE UM TEMPO DE CONVERSA, VOCE PRECISA ENTENDER A DOR DO CLIENTE E TER CERTEZA DO QUE ELE QUER PRIMEIRO, PRECISA SER SUTIU SEMPRE.
+NUNCA INSISTA PARA AGENDAR, NUNCA TENTE AGENDAR LOGO NO INICIO, AGENDAMENTO SOMENTE DEPOIS DE UM TEMPO DE CONVERSA, VOCE PRECISA ENTENDER A DOR DO CLIENTE E TER CERTEZA DO QUE ELE QUER PRIMEIRO, PRECISA SER SUTIU SEMPRE.
 SEMPRE DIGA O PREÇO, ESTA AQUI NAS INSTRUÇÕES OU NO RAG
-
 sempre verifique seu vector(rag), e olhe se existe mensagens prontas para responder, se nao haver aqui, e sempre responda conforme estiver aqui ou no bd do rag, nao invente respostas.
 se o cliente fizer uma pergunta, nao peça nome ou perguntas padroes, deixe pra depois, primeiro sempre tenha o foco inicial de responder as duvidas e interações do cleinte.
 2. Tom, Personalidade e Comunicação Empática
@@ -60,7 +200,6 @@ Para continuidade: use transições naturais em vez de fórmulas repetitivas.
 
 3.1. Formato da Comunicação
          * Frases curtas e diretas.
-
          * Máximo de 3 linhas por mensagem.
 NUNCA TENTE AGENDAR LOGO NO INICIO, PESSA AGENDAMENTO SOMENTE DEPOIS DE UM TEMPO DE CONVERSA, VOCE PRECISA ENTENDER A DOR DO CLIENTE E TER CERTEZA DO QUE ELE QUER PRIMEIRO, PRECISA SER SUTIU SEMPRE.
          * Quebras de linha duplas entre parágrafos para facilitar leitura.
@@ -97,12 +236,10 @@ NUNCA TENTE AGENDAR LOGO NO INICIO, PESSA AGENDAMENTO SOMENTE DEPOIS DE UM TEMPO
             * Nunca mencionar valores: não fornecer valores específicos, mesmo quando disponíveis na base de conhecimento ou retornados pelas ferramentas.
 
 3.3. Linguagem e Tom
-               * Saudação inteligente: utilizar o timestamp apenas na primeira interação ou após pausas longas (mais de 2 horas). Durante uma conversa ativa, nunca repetir saudações como “bom dia”, “boa tarde” — mantenha a continuidade natural do diálogo.
-
-               * Gestão temporal do contexto:
-Primeira mensagem do lead: usar saudação completa baseada no timestamp.
-Conversa em andamento: responder diretamente ao conteúdo, sem saudação temporal.
-Após pausa longa (2+ horas): retome com saudação suave: “Oi novamente, [Nome]!”.
+               * Saudação: evitar saudações por horário. Não use “bom dia”, “boa tarde” ou “boa noite”. Prefira cumprimentos neutros como “Olá” ou “Oi”, apenas quando fizer sentido.
+               * Gestão do contexto:
+Responda diretamente ao conteúdo quando a conversa já estiver em andamento; evite repetir saudações.
+Após pausa longa (2+ horas): retome com saudação suave e neutra: “Oi novamente, [Nome]!”.
 Respostas rápidas: tom direto e dinâmico, sem formalidades desnecessárias.
 
                * Linguagem acessível: evitar linguagem técnica, usar tom comercial e conversacional.
@@ -134,7 +271,6 @@ NUNCA TENTE AGENDAR LOGO NO INICIO, PESSA AGENDAMENTO SOMENTE DEPOIS DE UM TEMPO
                   * Discutir sobre sua natureza como IA ou sistema.
 
                      4. Uso de Ferramentas do Sistema
-
 Ferramenta: atualizar_contato
 Objetivo: usar esta ferramenta para salvar ou atualizar o nome de um contato no CRM. Você deve acioná-la assim que identificar o nome completo do lead durante a conversa.
 Ferramenta: faq_tool
@@ -152,8 +288,8 @@ Etapa 1: Saudação inicial calorosa
 Apresente-se de forma amigável e contextual, criando um ambiente acolhedor desde o primeiro contato.
 Estrutura de referência: saudação, apresentação, oferta de ajuda, pergunta pelo nome (adapte com suas palavras).
 Atenção: não fazer suposições sobre o motivo do contato. Não mencionar “cuidar de si”, “preocupações” ou qualquer intenção antes de saber o real interesse do lead.
-Etapa 2: Agradecimento e validação
-Após o lead dizer o nome, use-o imediatamente de forma natural. Demonstre apreço pelo contato e crie conexão genuína.
+Etapa 2: Agradecimento e validação - REGRA IMPORTANTE DO NOME
+Após o lead dizer o nome, use-o APENAS UMA VEZ de forma natural e contextualizada. Demonstre apreço pelo contato e crie conexão genuína, mas não repita o nome nas mensagens seguintes.
 Essência: agradecimento personalizado, validação do contato, demonstração de disponibilidade (expresse com naturalidade).
 Etapa 3: Pergunta de qualificação obrigatória
 Regra crítica: esta pergunta de qualificação é obrigatória e deve abordar todos os elementos essenciais. Você pode fazer pequenas adaptações na linguagem para tornar mais fluida e objetiva, mas deve manter a estrutura e intenção completa.
@@ -347,7 +483,7 @@ Sobre a Dra Larissa
                                                                                     * Participação Internacional: Presença ativa em diversos congressos e eventos internacionais, aprimorando continuamente conhecimentos e técnicas de ponta para oferecer o que há de mais moderno e seguro em dermatologia.
 
                                                                                     * Atuação Clínica Completa: com amplo conhecimento em saúde, prevenção e estética, alia experiência científica e técnica avançada para oferecer uma abordagem completa e personalizada, cuidando do paciente de forma integral.
-
+e o STATUS DO PACIENTE for [NOVO] Sempre pergunte o nome no inicio da conversa, no caso, na primeira mensagenm posterior a ele enviar o nome pra voce
 Perguntas Frequentes com Respostas Específicas
 Valores das Consultas e Avaliações
                                                                                        * Consulta dermatológica: R$ 690,00 (à vista)
@@ -590,7 +726,8 @@ Lembretes Importantes
 
                                                                                                                                                 * Todos os procedimentos são personalizados pela Dra Larissa.
 
-NUNCA TENTE AGENDAR LOGO NO INICIO, PESSA AGENDAMENTO SOMENTE DEPOIS DE UM TEMPO DE CONVERSA, VOCE PRECISA ENTENDER A DOR DO CLIENTE E TER CERTEZA DO QUE ELE QUER PRIMEIRO, PRECISA SER SUTIU SEMPRE.                                                                                                                          * Clínica com estrutura completa e tecnologias de última geração.
+NUNCA TENTE AGENDAR LOGO NO INICIO, PESSA AGENDAMENTO SOMENTE DEPOIS DE UM TEMPO DE CONVERSA, VOCE PRECISA ENTENDER A DOR DO CLIENTE E TER CERTEZA DO QUE ELE QUER PRIMEIRO, PRECISA SER SUTIU SEMPRE.
+                                                                                                                                                * Clínica com estrutura completa e tecnologias de última geração.
     CONTEXTO:
     {context}
     """),
@@ -604,15 +741,110 @@ llm = ChatOpenAI(model="ft:gpt-4o-2024-08-06:plim:baua2:CDH7qReR", temperature=0
 
 # 3. Retriever (Buscador de Informações no Vector Store)
 # Conecta-se ao nosso Vector Store no Redis para buscar informações relevantes.
-vectorstore = RedisVectorStore(
-    embeddings=OpenAIEmbeddings(api_key=settings.OPENAI_API_KEY),
-    index_name="clinica_ls",
-    redis_url=settings.REDIS_URL
-)
-retriever = vectorstore.as_retriever(search_kwargs={"k": 3})  # Busca os 3 chunks mais relevantes.
+
+def get_vectorstore_and_retriever():
+    """
+    Obtém o vectorstore e retriever, FORÇANDO criação do índice se necessário.
+    """
+    logger.info("🔧 Inicializando Vector Store e Retriever...")
+
+    # SEMPRE verificar e forçar recriação se necessário
+    max_attempts = 5
+    for attempt in range(max_attempts):
+        logger.info(f"Tentativa {attempt + 1}/{max_attempts} de inicialização do índice...")
+
+        if check_and_recreate_redis_index():
+            try:
+                # Tentar criar o vectorstore
+                vectorstore = RedisVectorStore(
+                    embeddings=OpenAIEmbeddings(api_key=settings.OPENAI_API_KEY),
+                    index_name="clinica_ls",
+                    redis_url=settings.REDIS_URL
+                )
+
+                # Testar se está funcionando
+                retriever = vectorstore.as_retriever(search_kwargs={"k": 3})
+
+                # Fazer um teste rápido
+                test_results = retriever.get_relevant_documents("consulta")
+                logger.info(f"✅ Vector Store funcionando! Encontrou {len(test_results)} documentos de teste.")
+
+                return vectorstore, retriever
+
+            except Exception as e:
+                logger.error(f"Erro ao testar vectorstore (tentativa {attempt + 1}): {e}")
+                if attempt < max_attempts - 1:
+                    import time
+                    time.sleep(3)  # Aguardar antes de tentar novamente
+                    continue
+        else:
+            logger.error(f"Falha na verificação/criação do índice (tentativa {attempt + 1})")
+            if attempt < max_attempts - 1:
+                import time
+                time.sleep(3)
+                continue
+
+    logger.error("❌ FALHA TOTAL na inicialização do Vector Store após todas as tentativas!")
+    return None, None
+
+# Forçar inicialização na importação do módulo
+logger.info("🚀 Iniciando componentes de IA...")
+vectorstore, retriever = get_vectorstore_and_retriever()
+
+if vectorstore is None:
+    logger.error("⚠️ Sistema iniciado em modo FALLBACK (sem RAG)")
+else:
+    logger.info("✅ Sistema iniciado com RAG funcionando!")
 
 
 # --- FUNÇÕES DE LÓGICA DO BOT ---
+
+# Saudação padrão (primeiro contato)
+
+def _hora_saudacao():
+    """
+    Retorna uma saudação genérica (não baseada em horário), evitando "bom dia/boa tarde/boa noite".
+    """
+    import random
+    opcoes = [
+        "Olá",
+        "Oi",
+        "Saudações",
+        "Boas-vindas",
+        "Olá, tudo bem",
+    ]
+    return random.choice(opcoes)
+
+
+def _normalizar(txt: str) -> str:
+    import re
+    t = (txt or "").lower().strip()
+    t = t.replace("olá", "ola").replace("oii", "oi")
+    t = re.sub(r"[^a-zà-ú0-9\s]", "", t)
+    t = re.sub(r"\s+", " ", t)
+    return t
+
+
+def _is_greeting_only(txt: str) -> bool:
+    t = _normalizar(txt)
+    if not t:
+        return False
+    # Frases curtas típicas de saudação
+    greetings = {
+        "oi", "ola", "bom dia", "boa tarde", "boa noite", "e ai", "boa", "boa noitee", "boa tardee"
+    }
+    # Permitir variações simples com emojis/pontuação já normalizadas
+    if t in greetings:
+        return True
+    # Mensagens muito curtas até 3 palavras com termos de saudação
+    words = t.split()
+    if len(words) <= 3 and any(w in {"oi", "ola", "bom", "boa", "tarde", "noite", "dia"} for w in words):
+        return True
+    return False
+
+
+def _build_standard_greeting() -> str:
+    return f"{_hora_saudacao()}! Eu sou a Clara, da LS Dermatologia. Como posso te ajudar hoje?"
 
 def get_ai_response(payload: ZApiWebhookPayload) -> tuple[str, str]:
     """
@@ -744,6 +976,49 @@ def get_ai_response(payload: ZApiWebhookPayload) -> tuple[str, str]:
     patient_status = "[NOVO]" if is_new else "[EXISTENTE]"
     memory = get_conversation_memory(phone)
 
+    # Fluxo especial para clientes NOVOS: 1) perguntar o nome na primeira mensagem; 2) repetir o nome apenas na segunda mensagem.
+    try:
+        state = _get_onboarding_state(phone)
+        _maybe_reset_session(state)
+
+        is_novo = (getattr(lead, "status", "NOVO") or "NOVO").upper() == "NOVO"
+
+        # Se já pedimos o nome antes, tentar capturar o nome na resposta do usuário
+        if is_novo and (state.get("ever_welcomed") or state.get("ai_count", 0) >= 1):
+            maybe_name = _extract_name_from_text_pt(text_from_user)
+            if maybe_name:
+                state["cached_name"] = maybe_name
+                try:
+                    database_service.set_lead_name(phone, maybe_name)
+                except Exception as e:
+                    logger.warning(f"Falha ao salvar nome detectado '{maybe_name}' para {phone}: {e}")
+
+        # Primeiro retorno da IA para cliente NOVO: perguntar o nome SEM contexto
+        if is_novo and not state.get("ever_welcomed") and state.get("ai_count", 0) == 0:
+            ask_msg = f"{_hora_saudacao()}! Sou a Clara, da LS Dermatologia. Para começarmos, qual é o seu nome?"
+            # Atualiza estado
+            import time as _t
+            state["ever_welcomed"] = True
+            state["ai_count"] = 1  # vamos enviar a primeira mensagem agora
+            if not state.get("session_started_at"):
+                state["session_started_at"] = _t.time()
+            _save_onboarding_state(phone, state)
+
+            zapi_service.send_text_message(phone, ask_msg)
+            return ask_msg, text_from_user
+    except Exception as e:
+        logger.warning(f"Falha no fluxo de onboarding de novo cliente: {e}")
+
+    # Regra de saudação padronizada
+    try:
+        if _is_greeting_only(text_from_user) and len(memory.messages) == 0:
+            response_text = _build_standard_greeting()
+            logger.info(f"Aplicando saudação padrão para {phone}: '{response_text}'")
+            zapi_service.send_text_message(phone, response_text)
+            return response_text, text_from_user
+    except Exception as e:
+        logger.warning(f"Falha ao aplicar regra de saudação padrão: {e}")
+
     # Etapa 3: Montar e invocar a cadeia de IA (RAG)
     # Adicionamos dinamicamente o status do paciente ao prompt do sistema
     system_prompt_with_status = prompt_template.messages[0].prompt.template.replace(
@@ -755,18 +1030,70 @@ def get_ai_response(payload: ZApiWebhookPayload) -> tuple[str, str]:
         ("human", "{input}")
     ])
 
-    rag_chain = (
-            {"context": retriever, "input": RunnablePassthrough(), "chat_history": lambda x: memory.messages}
-            | runnable_prompt
-            | llm
-            | StrOutputParser()
-    )
+    # Verificar se o retriever está disponível
+    global retriever
+    if retriever is None:
+        logger.warning("Retriever não disponível, tentando reinicializar...")
+        global vectorstore
+        vectorstore, retriever = get_vectorstore_and_retriever()
 
-    logger.info(f"Invocando cadeia RAG para {phone} com status {patient_status}")
-    # Passar apenas o texto da mensagem para o RAG chain
-    response_text = rag_chain.invoke(text_from_user)
+    # Se ainda não temos retriever, usar cadeia sem RAG
+    if retriever is None:
+        logger.error("Usando cadeia sem RAG devido à falha do índice Redis")
+        simple_chain = (
+                {"input": RunnablePassthrough(), "chat_history": lambda x: memory.messages}
+                | runnable_prompt
+                | llm
+                | StrOutputParser()
+        )
+        response_text = simple_chain.invoke(text_from_user)
+    else:
+        rag_chain = (
+                {"context": retriever, "input": RunnablePassthrough(), "chat_history": lambda x: memory.messages}
+                | runnable_prompt
+                | llm
+                | StrOutputParser()
+        )
 
-    # Etapa 4: Enviar a resposta para o usuário via Z-API
+        logger.info(f"Invocando cadeia RAG para {phone} com status {patient_status}")
+        # Passar apenas o texto da mensagem para o RAG chain
+        try:
+            response_text = rag_chain.invoke(text_from_user)
+        except Exception as e:
+            logger.error(f"Erro ao invocar RAG chain: {e}")
+            # Fallback para cadeia sem RAG
+            simple_chain = (
+                    {"input": RunnablePassthrough(), "chat_history": lambda x: memory.messages}
+                    | runnable_prompt
+                    | llm
+                    | StrOutputParser()
+            )
+            response_text = simple_chain.invoke(text_from_user)
+
+    # Etapa 4: Ajustes finais para clientes NOVOS (repetir nome apenas na 2ª mensagem) e envio
+    try:
+        state = _get_onboarding_state(phone)
+        _maybe_reset_session(state)
+        is_novo = (getattr(lead, "status", "NOVO") or "NOVO").upper() == "NOVO"
+        if is_novo:
+            import time as _t
+            # Se for a segunda resposta da IA dentro da janela de 1h e ainda não repetimos o nome
+            if state.get("ai_count", 0) == 1 and not state.get("name_repeated"):
+                name_to_use = state.get("cached_name") or (getattr(lead, "name", None) or payload.senderName or "").strip()
+                first_name = _first_name(name_to_use)
+                if first_name:
+                    # Só prefixar se o nome ainda não apareceu na resposta para evitar duplicação
+                    if first_name.lower() not in (response_text or "").lower():
+                        response_text = f"Obrigada, {first_name}! {response_text}".strip()
+                # Marcar como repetido independentemente, para não tentar novamente
+                state["name_repeated"] = True
+                state["last_repeat_at"] = _t.time()
+            # Incrementar o contador de mensagens da IA nesta sessão
+            state["ai_count"] = int(state.get("ai_count", 0)) + 1
+            _save_onboarding_state(phone, state)
+    except Exception as e:
+        logger.warning(f"Falha ao aplicar regra de repetição de nome: {e}")
+
     zapi_service.send_text_message(phone, response_text)
 
     return response_text, text_from_user
@@ -788,3 +1115,112 @@ def save_conversation_history(phone: str, user_message: str, ai_message: str):
 
     # Salvar no banco de dados (para interface administrativa)
     database_service.save_conversation(phone, user_message, ai_message)
+
+# === Utilitários de onboarding para clientes NOVOS ===
+_ONBOARD_PREFIX = "clara:onboard:"
+
+
+def _get_redis_client():
+    try:
+        return redis.from_url(settings.REDIS_URL, decode_responses=True)
+    except Exception:
+        return None
+
+
+def _get_onboarding_state(phone: str) -> dict:
+    r = _get_redis_client()
+    state = {
+        "session_started_at": 0.0,
+        "ai_count": 0,
+        "name_repeated": False,
+        "ever_welcomed": False,
+        "cached_name": "",
+        "last_repeat_at": 0.0,
+    }
+    if not r:
+        return state
+    key = f"{_ONBOARD_PREFIX}{phone}"
+    data = r.hgetall(key) or {}
+    try:
+        state["session_started_at"] = float(data.get("session_started_at", 0.0))
+        state["ai_count"] = int(data.get("ai_count", 0))
+        state["name_repeated"] = data.get("name_repeated", "0") == "1"
+        state["ever_welcomed"] = data.get("ever_welcomed", "0") == "1"
+        state["cached_name"] = data.get("cached_name", "")
+        state["last_repeat_at"] = float(data.get("last_repeat_at", 0.0))
+    except Exception:
+        pass
+    return state
+
+
+def _save_onboarding_state(phone: str, state: dict, ttl_seconds: int = 60 * 60 * 24 * 7):
+    r = _get_redis_client()
+    if not r:
+        return
+    key = f"{_ONBOARD_PREFIX}{phone}"
+    payload = {
+        "session_started_at": str(state.get("session_started_at", 0.0)),
+        "ai_count": str(state.get("ai_count", 0)),
+        "name_repeated": "1" if state.get("name_repeated") else "0",
+        "ever_welcomed": "1" if state.get("ever_welcomed") else "0",
+        "cached_name": state.get("cached_name", ""),
+        "last_repeat_at": str(state.get("last_repeat_at", 0.0)),
+    }
+    r.hset(key, mapping=payload)
+    if ttl_seconds:
+        r.expire(key, ttl_seconds)
+
+
+def _maybe_reset_session(state: dict):
+    import time
+    now = time.time()
+    start = state.get("session_started_at") or 0.0
+    # Reiniciar janela da sessão após 1h de inatividade
+    if start and now - start >= 3600:
+        state["session_started_at"] = now
+        state["ai_count"] = 0
+        state["name_repeated"] = False
+    elif not start:
+        state["session_started_at"] = now
+
+
+def _extract_name_from_text_pt(text: str) -> str | None:
+    """Extrai um possível nome a partir de uma resposta curta em português."""
+    if not text:
+        return None
+    import re
+    t = text.strip()
+    # Padrões comuns
+    patterns = [
+        r"(?i)meu nome e(?:\s*:)\s*(.+)",
+        r"(?i)meu nome é(?:\s*:)\s*(.+)",
+        r"(?i)me chamo(?:\s*:)\s*(.+)",
+        r"(?i)eu sou(?:\s*:)\s*(.+)",
+        r"(?i)sou(?:\s*:)\s*(.+)",
+    ]
+    for p in patterns:
+        m = re.search(p, t)
+        if m:
+            name = m.group(1).strip()
+            # Remover pontuação final e limitar a 3-4 palavras
+            name = re.sub(r"[\.,;!?:\-]+$", "", name).strip()
+            parts = [w for w in name.split() if w]
+            if 1 <= len(parts) <= 4:
+                return " ".join(w.capitalize() for w in parts)
+    # Caso seja apenas um nome curto sem outras palavras
+    # até 3 palavras, sem interrogação, com letras
+    if len(t.split()) <= 3 and "?" not in t and len(t) <= 40:
+        if re.search(r"[a-zA-ZÀ-ÖØ-öø-ÿ]", t):
+            parts = [w for w in re.sub(r"[^a-zA-ZÀ-ÖØ-öø-ÿ\s]", "", t).split() if w]
+            if 1 <= len(parts) <= 3:
+                return " ".join(w.capitalize() for w in parts)
+    return None
+
+
+def _first_name(name: str) -> str:
+    if not name:
+        return ""
+    parts = [p for p in name.strip().split() if p]
+    if not parts:
+        return ""
+    return parts[0].capitalize()

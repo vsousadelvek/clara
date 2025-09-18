@@ -1,22 +1,226 @@
 # app/bot/tasks.py
 import logging
 import json
-from typing import List
+import time
+from datetime import datetime
+from typing import List, Optional, Dict
 from app.celery_app import celery
 import redis
+from redis.exceptions import ConnectionError, TimeoutError, ResponseError
+from celery.exceptions import Retry
 
 # Importa o schema do novo arquivo, quebrando a dependência circular
 from app.schemas import ZApiWebhookPayload
 from app.bot.logic import get_ai_response, save_conversation_history
 from app.config import settings
+from app.services import zapi_service
+from app.database import get_db, Lead
+from app.utils.time_utils import is_outside_business_hours, seconds_until_next_business_open
 
 logger = logging.getLogger(__name__)
 
-# Cliente Redis para gerenciar o debounce
-redis_client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+# Cliente Redis para gerenciar o debounce com configurações de retry
+redis_client = redis.Redis.from_url(
+    settings.REDIS_URL, 
+    decode_responses=True,
+    socket_connect_timeout=30,
+    socket_timeout=30,
+    socket_keepalive=True,
+    socket_keepalive_options={
+        1: 1,  # TCP_KEEPIDLE
+        2: 3,  # TCP_KEEPINTVL
+        3: 5,  # TCP_KEEPCNT
+    },
+    retry_on_timeout=True,
+    retry_on_error=[ConnectionError, TimeoutError, ResponseError],
+    health_check_interval=30
+)
+
+def safe_redis_operation(operation, *args, **kwargs):
+    """Wrapper para operações Redis com tratamento de erro e retry."""
+    max_retries = 3
+    retry_delay = 5
+
+    for attempt in range(max_retries):
+        try:
+            return operation(*args, **kwargs)
+        except (ConnectionError, TimeoutError, ResponseError) as e:
+            logger.warning(f"Erro Redis (tentativa {attempt + 1}/{max_retries}): {e}")
+            if attempt == max_retries - 1:
+                logger.error(f"Falha final na operação Redis após {max_retries} tentativas: {e}")
+                raise
+            time.sleep(retry_delay * (2 ** attempt))  # Backoff exponencial
+        except Exception as e:
+            logger.error(f"Erro inesperado na operação Redis: {e}")
+            raise
+
+    return None
 
 DEBOUNCE_SECONDS = 20
 DEBOUNCE_KEY_PREFIX = "debounce_messages:"
+
+# Follow-up (Lembretes) - configuração e chaves
+FOLLOW_UPS = [
+    ("30min", 30 * 60, "Ainda está por aí? Alguma dúvida sobre o que conversamos?"),
+    ("6h", 6 * 60 * 60, "Oi! Conseguiu ver as informações que passei?"),
+    ("24h", 24 * 60 * 60, "Oi! Conversamos ontem e não obtive seu retorno. Ficou alguma dúvida ou precisa de mais esclarecimentos?")
+]
+FOLLOWUP_KEY_PREFIX = "followups:agendados:"
+LAST_USER_TS_PREFIX = "followups:ultimo_msg_usuario:"
+SENT_FOLLOWUP_KEY_PREFIX = "followups:sent:"
+
+def _is_lead_qualified(phone: str) -> bool:
+    """Verifica no banco se o lead está qualificado/convetido para evitar follow-ups."""
+    db = next(get_db())
+    try:
+        lead = db.query(Lead).filter(Lead.phone == phone).first()
+        if not lead:
+            return False
+        return (lead.status or "").upper() in ("QUALIFICADO", "CONVERTIDO")
+    except Exception as e:
+        logger.error(f"[FOLLOW-UP] Erro ao verificar qualificação do lead {phone}: {e}")
+        return False
+    finally:
+        db.close()
+
+def cancel_follow_ups_for_phone(phone: str, motivo: str = ""):
+    """Cancela todos os follow-ups agendados para um telefone."""
+    try:
+        key = f"{FOLLOWUP_KEY_PREFIX}{phone}"
+        data = safe_redis_operation(redis_client.get, key)
+        if not data:
+            logger.info(f"[FOLLOW-UP] Nenhum follow-up agendado para {phone} a cancelar.")
+            return
+        try:
+            agendados: Dict[str, Dict[str, str]] = json.loads(data)
+        except Exception:
+            agendados = {}
+        cancelados = 0
+        for label, info in agendados.items():
+            task_id = info.get("task_id")
+            if task_id:
+                try:
+                    celery.control.revoke(task_id, terminate=True)
+                    cancelados += 1
+                except Exception as revoke_error:
+                    logger.warning(f"[FOLLOW-UP] Erro ao revogar task {task_id}: {revoke_error}")
+        safe_redis_operation(redis_client.delete, key)
+        if cancelados:
+            logger.info(f"[FOLLOW-UP] {cancelados} follow-up(s) cancelado(s) para {phone}. Motivo: {motivo}")
+        else:
+            logger.info(f"[FOLLOW-UP] Não havia tasks válidas para cancelar para {phone}.")
+    except Exception as e:
+        logger.error(f"[FOLLOW-UP] Erro ao cancelar follow-ups de {phone}: {e}", exc_info=True)
+
+def schedule_follow_ups_for_phone(phone: str):
+    """Agenda os 3 follow-ups para o telefone, se não qualificado.
+    Evita duplicidades: se já houver follow-ups pendentes para o número, não agenda novamente.
+    """
+    try:
+        if _is_lead_qualified(phone):
+            logger.info(f"[FOLLOW-UP] Lead {phone} já qualificado/convetido. Não irá agendar follow-ups.")
+            # Garantir que não há pendências antigas
+            cancel_follow_ups_for_phone(phone, motivo="Lead qualificado")
+            return
+
+        # Se já houverem follow-ups pendentes registrados, não reagendar para evitar duplicidade
+        key = f"{FOLLOWUP_KEY_PREFIX}{phone}"
+        existing = redis_client.get(key)
+        if existing:
+            try:
+                data = json.loads(existing)
+                if data:
+                    logger.info(f"[FOLLOW-UP] Já existem follow-ups pendentes para {phone}. Não será reagendado.")
+                    return
+            except Exception:
+                # Se registro estiver corrompido, apaga e segue com novo agendamento
+                redis_client.delete(key)
+
+        agendados: Dict[str, Dict[str, str]] = {}
+        agora = int(time.time())
+        for label, delay, mensagem in FOLLOW_UPS:
+            scheduled_at = agora
+            result = send_follow_up_task.apply_async(args=[phone, label, scheduled_at, mensagem], countdown=delay)
+            agendados[label] = {"task_id": result.id, "scheduled_at": str(scheduled_at), "delay": str(delay)}
+            logger.info(f"[FOLLOW-UP] Agendado '{label}' para {phone} em {delay}s. Task={result.id}")
+        redis_client.set(key, json.dumps(agendados))
+    except Exception as e:
+        logger.error(f"[FOLLOW-UP] Erro ao agendar follow-ups para {phone}: {e}", exc_info=True)
+
+def _remover_followup_registro(phone: str, label: str):
+    """Remove um follow-up específico do registro Redis após envio/cancelamento."""
+    try:
+        key = f"{FOLLOWUP_KEY_PREFIX}{phone}"
+        data = redis_client.get(key)
+        if not data:
+            return
+        agendados = json.loads(data)
+        agendados.pop(label, None)
+        if agendados:
+            redis_client.set(key, json.dumps(agendados))
+        else:
+            redis_client.delete(key)
+    except Exception:
+        pass
+
+@celery.task(name="send_follow_up_task")
+def send_follow_up_task(phone: str, label: str, scheduled_at: int, mensagem: str):
+    """Task que envia um follow-up específico se as condições forem atendidas.
+    Regras extras:
+    - Nunca enviar fora do horário comercial; reagendar para a próxima abertura.
+    - Garantir idempotência: cada label é enviada no máximo 1x por telefone.
+    """
+    try:
+        # Segurança: não enviar se lead estiver qualificado
+        if _is_lead_qualified(phone):
+            logger.info(f"[FOLLOW-UP] Ignorado '{label}' para {phone}: lead qualificado/convertido.")
+            _remover_followup_registro(phone, label)
+            return
+
+        # Checar se houve mensagem do usuário após o agendamento
+        last_ts = redis_client.get(f"{LAST_USER_TS_PREFIX}{phone}")
+        if last_ts and int(last_ts) > int(scheduled_at):
+            logger.info(f"[FOLLOW-UP] Ignorado '{label}' para {phone}: usuário interagiu depois do agendamento.")
+            _remover_followup_registro(phone, label)
+            return
+
+        # Checar idempotência (já foi enviado?)
+        sent_key = f"{SENT_FOLLOWUP_KEY_PREFIX}{phone}:{label}"
+        if redis_client.get(sent_key):
+            logger.info(f"[FOLLOW-UP] '{label}' para {phone} já foi enviado anteriormente. Abortando duplicidade.")
+            _remover_followup_registro(phone, label)
+            return
+
+        # Fora do horário comercial? reagendar para a próxima abertura
+        if is_outside_business_hours():
+            seconds = seconds_until_next_business_open()
+            if seconds > 0:
+                logger.info(f"[FOLLOW-UP] Fora do expediente. Reagendando '{label}' para {phone} em {seconds}s (próxima abertura).")
+                result = send_follow_up_task.apply_async(args=[phone, label, scheduled_at, mensagem], countdown=seconds)
+                # Atualiza registro no Redis com o novo task_id
+                try:
+                    key = f"{FOLLOWUP_KEY_PREFIX}{phone}"
+                    data = redis_client.get(key)
+                    agendados = json.loads(data) if data else {}
+                    agendados[label] = {"task_id": result.id, "scheduled_at": str(scheduled_at), "delay": str(seconds)}
+                    redis_client.set(key, json.dumps(agendados))
+                except Exception as e:
+                    logger.warning(f"[FOLLOW-UP] Falha ao atualizar registro de reagendamento para {phone}/{label}: {e}")
+                return
+
+        # Tenta marcar como enviado (SETNX); se não conseguir, outra task venceu a corrida
+        set_ok = redis_client.set(name=sent_key, value="1", nx=True, ex=60 * 60 * 48)
+        if not set_ok:
+            logger.info(f"[FOLLOW-UP] Outro worker já enviou '{label}' para {phone}. Abortando duplicidade.")
+            _remover_followup_registro(phone, label)
+            return
+
+        logger.info(f"[FOLLOW-UP] Enviando '{label}' para {phone}.")
+        zapi_service.send_text_message(phone, mensagem)
+    except Exception as e:
+        logger.error(f"[FOLLOW-UP] Erro ao enviar '{label}' para {phone}: {e}", exc_info=True)
+    finally:
+        _remover_followup_registro(phone, label)
 
 
 @celery.task(name="accumulate_and_process_message_task")
@@ -102,6 +306,13 @@ def process_accumulated_messages_task(phone: str):
 
         logger.info(f"[DEBOUNCE] Processando {len(messages_list)} mensagem(s) acumulada(s) para {phone}")
 
+        # Registrar última interação do usuário e cancelar follow-ups pendentes
+        try:
+            redis_client.set(f"{LAST_USER_TS_PREFIX}{phone}", str(int(time.time())))
+            cancel_follow_ups_for_phone(phone, motivo="Nova mensagem do usuário")
+        except Exception as e:
+            logger.warning(f"[FOLLOW-UP] Falha ao atualizar interação/cancelar para {phone}: {e}")
+
         # Criar um payload unificado combinando todas as mensagens
         unified_payload = create_unified_payload(messages_list)
 
@@ -110,6 +321,9 @@ def process_accumulated_messages_task(phone: str):
             response_text, text_from_user = get_ai_response(unified_payload)
             save_conversation_history(phone, text_from_user, response_text)
             logger.info(f"[DEBOUNCE] Processamento para {phone} concluído.")
+
+            # Agendar follow-ups inteligentes (se aplicável)
+            schedule_follow_ups_for_phone(phone)
 
         # Limpar dados do Redis
         redis_client.delete(debounce_key)

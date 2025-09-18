@@ -2,9 +2,11 @@
 
 import requests
 import logging
+import time
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
 
 
 def _mask_secret(value: str) -> str:
@@ -35,50 +37,119 @@ def _should_try_swap(status_code: int, text: str, json_data):
     return False
 
 
-import time
+
 
 def _send_single_message(phone: str, message: str):
     """
     Envia uma única mensagem de texto para um número de telefone via Z-API.
-    Função interna que envia apenas uma mensagem.
+    Tenta primeiro o endpoint REST /message/send-message-text (que garante o efeito
+    "digitando" via delayTyping) e, em caso de falha, faz fallback para o endpoint
+    token-style configurado em ZAPI_URL (geralmente /instances/{id}/token/{token}/send-text).
     """
-    # URL completa da Z-API
-    url = settings.ZAPI_URL
-
-    # Garante que o número tenha prefixo "+"
+    # Normaliza número (E.164 com +)
     phone_normalized = phone if phone.startswith("+") else f"+{phone}"
 
-    # Formato aceito pelo endpoint
-    payload = {"phone": phone_normalized, "message": message}
-
-    # Headers básicos + Client-Token necessário para autenticação
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "Client-Token": settings.ZAPI_CLIENT_TOKEN,
-    }
-
+    # Obter delay de digitação em segundos (range 1-15 conforme documentação Z-API)
+    typing_seconds = 0
     try:
-        response = requests.post(url, headers=headers, json=payload, timeout=20)
+        typing_config = float(getattr(settings, "TYPING_DELAY_SECONDS", 0) or 0)
+        if typing_config > 0:
+            # Garantir que esteja no range válido de 1-15 segundos
+            typing_seconds = max(1, min(15, int(typing_config)))
+    except Exception:
+        typing_seconds = 0
 
-        if response.ok:
-            try:
-                data = response.json()
-                if not data.get("error"):
-                    return data
-                else:
-                    logger.error(f"❌ Erro na resposta da Z-API: {data.get('error')}")
-                    return None
-            except ValueError:
-                logger.error("❌ Resposta não é JSON válido.")
-                return None
-        else:
-            logger.error(f"❌ Erro HTTP {response.status_code}: {response.text}")
-            return None
+    # Payload comum aos estilos de endpoint
+    payload = {"phone": phone_normalized, "message": message}
+    if getattr(settings, "ENABLE_TYPING_INDICATOR", False) and typing_seconds > 0:
+        payload["delayTyping"] = typing_seconds
 
-    except requests.exceptions.RequestException as e:
-        logger.error(f"❌ Erro de conexão: {e}")
-        return None
+    # Monta URLs e headers de cada tentativa
+    token_url = settings.ZAPI_URL
+    # Deriva a raiz do host a partir da token_url (padrão https://api.z-api.io)
+    try:
+        from urllib.parse import urlsplit
+        parts = urlsplit(token_url)
+        base_api_root = f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else "https://api.z-api.io"
+    except Exception:
+        base_api_root = "https://api.z-api.io"
+
+    rest_url = f"{base_api_root}/message/send-message-text"
+
+    attempts = []
+
+    # 1) Tenta REST se habilitado e se tivermos credenciais adequadas
+    if getattr(settings, "ZAPI_USE_REST", False) and getattr(settings, "ZAPI_INSTANCE_ID", None) and getattr(settings, "ZAPI_CLIENT_TOKEN", None):
+        rest_headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Instance-Id": settings.ZAPI_INSTANCE_ID,
+            "Client-Token": settings.ZAPI_CLIENT_TOKEN,
+        }
+        if getattr(settings, "ZAPI_CLIENT_SECRET", None):
+            rest_headers["Client-Secret"] = settings.ZAPI_CLIENT_SECRET
+        attempts.append(("REST", rest_url, rest_headers))
+
+    # 2) Fallback: token-style URL da configuração
+    token_headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if getattr(settings, "ZAPI_CLIENT_TOKEN", None):
+        token_headers["Client-Token"] = settings.ZAPI_CLIENT_TOKEN
+    attempts.append(("TOKEN", token_url, token_headers))
+
+    last_error = None
+
+    for style, url, headers in attempts:
+        # Log seguro do payload e endpoint (mascarando segredos)
+        masked_headers = {k: (v if k not in ["Client-Token", "Client-Secret"] else _mask_secret(v)) for k, v in headers.items()}
+        try:
+            delay_typing_value = payload.get('delayTyping', 0)
+            delay_display = f"{delay_typing_value}s" if delay_typing_value > 0 else "disabled"
+            logger.info(f"📤 Enviando via {style}: {url} | delayTyping={delay_display} | phone={phone_normalized}")
+            logger.debug(f"Headers: {masked_headers}")
+
+            # Log completo da requisição para debug
+            logger.info(f"🔍 REQUISIÇÃO COMPLETA Z-API:")
+            logger.info(f"   URL: {url}")
+            logger.info(f"   Method: POST")
+            logger.info(f"   Headers: {masked_headers}")
+            logger.info(f"   Payload completo: {payload}")
+
+            resp = requests.post(url, headers=headers, json=payload, timeout=20)
+
+            # Log da resposta
+            logger.info(f"📥 RESPOSTA Z-API:")
+            logger.info(f"   Status Code: {resp.status_code}")
+            logger.info(f"   Response: {resp.text[:500]}...")
+
+            if resp.ok:
+                try:
+                    data = resp.json()
+                except ValueError:
+                    logger.error("❌ Resposta não é JSON válido.")
+                    last_error = "invalid_json"
+                    continue
+
+                if not isinstance(data, dict) or data.get("error"):
+                    logger.error(f"❌ Erro na resposta da Z-API ({style}): {data}")
+                    last_error = data
+                    # Se falhou no REST, tentar fallback
+                    continue
+
+                # Sucesso
+                return data
+            else:
+                logger.error(f"❌ Erro HTTP {resp.status_code} ({style}): {resp.text}")
+                last_error = f"HTTP {resp.status_code}"
+                # tenta próximo
+                continue
+        except requests.exceptions.RequestException as e:
+            logger.error(f"❌ Erro de conexão ({style}) para {url}: {e}")
+            last_error = str(e)
+            continue
+
+    # Se todas as tentativas falharem
+    logger.error(f"❌ Falha ao enviar mensagem após todas as tentativas. Último erro: {last_error}")
+    return None
 
 
 def send_text_message(phone: str, message: str):
@@ -115,6 +186,7 @@ def send_text_message(phone: str, message: str):
         if not paragraph.strip():  # Pular parágrafos vazios
             continue
 
+        # O indicador 'digitando...' é controlado automaticamente pela Z-API via parâmetro delayTyping
         logger.info(f"📨 Enviando parágrafo {i}/{len(paragraphs)}: {paragraph[:50]}...")
 
         result = _send_single_message(phone, paragraph)
